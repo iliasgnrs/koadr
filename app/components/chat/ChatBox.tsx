@@ -34,6 +34,7 @@ interface ChatBoxProps {
   setIsModelSettingsCollapsed: (collapsed: boolean) => void;
   provider: any;
   providerList: any[];
+  modelLocked?: boolean;
   modelList: any[];
   apiKeys: Record<string, string>;
   isModelLoading: string | undefined;
@@ -210,6 +211,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 provider={props.provider}
                 setProvider={props.setProvider}
                 providerList={props.providerList || (PROVIDER_LIST as ProviderInfo[])}
+                modelLocked={props.modelLocked}
                 apiKeys={props.apiKeys}
                 modelLoading={props.isModelLoading}
               />

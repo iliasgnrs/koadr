@@ -21,6 +21,9 @@ export interface IProviderSetting {
 
   /** Last model picked for this provider; synced so a second device matches. */
   selectedModel?: string;
+
+  /** The account pins `selectedModel`: re-applied on load and not changeable in the UI. */
+  lockedModel?: boolean;
 }
 
 export type IProviderConfig = ProviderInfo & {

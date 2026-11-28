@@ -221,6 +221,13 @@ export const updateSelectedModel = (provider: string, model: string) => {
   void pushSettings();
 };
 
+/**
+ * True when the account pins the model, so every device opens on it and the
+ * picker is disabled. Only an explicit `lockedModel` on the provider's account
+ * settings does this; a normal selection stays editable.
+ */
+export const isModelLocked = (provider: string) => providersStore.get()[provider]?.settings.lockedModel === true;
+
 /*
  * Editor flags and the tab bar are account state (`user_settings.editor`),
  * hydrated by `applyEditorSettings` after the settings sync. They start at their

@@ -150,6 +150,32 @@ Provider keys are write-only: `.env` variables lose to a key saved in the UI, an
 badge in the chat box reads `GET /api/settings/keys?provider=…`, which returns only
 `{ configured, hint }`.
 
+## Provisioned accounts
+
+Some accounts ship with a provider already configured (the `innovation*@gnrs.gr`
+group is pinned to DeepSeek V4 Flash). Seeding runs against the live database over
+the tunnel, in two steps and in this order:
+
+```bash
+psql "$SUPABASE_DB_URL" -f supabase/seed_innovation_accounts.sql
+SUPABASE_DB_URL=... DEEPSEEK_API_KEY=sk-... \
+API_KEY_ENCRYPTION_SECRET="$(grep ^API_KEY_ENCRYPTION_SECRET /opt/koadr/.env | cut -d= -f2-)" \
+  npx tsx scripts/seed-deepseek-keys.mjs
+```
+
+The second step is not optional: the SQL file cannot encrypt a provider key
+without re-implementing `app/lib/.server/crypto.ts`, so the key is written by a
+script that imports that module. Re-running either one is safe.
+
+`0009_app_meta_model_locks.sql` must be applied first; the pin lives in
+`app_meta` because `user_settings.provider_settings` is re-pushed from device
+state, and `GET /api/settings/model-lock` is what makes the chat picker read-only.
+
+Also: `SUPABASE_URL` must be the bare origin (`https://supabase.example`), never
+with `/auth/v1`. supabase-js appends that prefix itself, so an already-prefixed
+URL makes every auth call 404 with a plain-text body that surfaces in the UI as
+`Unexpected non-whitespace character after JSON`.
+
 ## Rollback
 
 ```bash

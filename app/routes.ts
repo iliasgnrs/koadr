@@ -22,6 +22,7 @@ export default [
   { file: 'routes/api.auth.ts', path: '/api/auth' },
   { file: 'routes/api.settings.ts', path: '/api/settings' },
   { file: 'routes/api.settings.keys.ts', path: '/api/settings/keys' },
+  { file: 'routes/api.settings.model-lock.ts', path: '/api/settings/model-lock' },
   { file: 'routes/api.settings.shell.ts', path: '/api/settings/shell' },
   { file: 'routes/api.chats.ts', path: '/api/chats' },
   { file: 'routes/api.connections.ts', path: '/api/connections' },

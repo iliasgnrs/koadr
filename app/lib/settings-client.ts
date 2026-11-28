@@ -240,6 +240,31 @@ export async function saveKeyToAccount(provider: string, key: string): Promise<b
 }
 
 /**
+ * Whether the account pins this provider to one model.
+ *
+ * The pin itself is in `provider_settings`, but a device write re-pushes its own
+ * copy, so the authoritative answer comes from the server. A failed request
+ * reports "not locked": a picker that still works beats a page that does not.
+ */
+export async function fetchModelLocked(provider: string): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/settings/model-lock?provider=${encodeURIComponent(provider)}`, {
+      credentials: 'same-origin',
+    });
+
+    if (!response.ok) {
+      return false;
+    }
+
+    const data = (await response.json()) as { locked?: boolean };
+
+    return data.locked === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether the account already holds a key for this provider.
  *
  * Keys are write-only, so the chat box cannot read one back on a second device;

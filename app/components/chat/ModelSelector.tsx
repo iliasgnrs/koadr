@@ -89,6 +89,9 @@ interface ModelSelectorProps {
   providerList: ProviderInfo[];
   apiKeys: Record<string, string>;
   modelLoading?: string;
+
+  /** The account pins this provider's model: both pickers render read-only. */
+  modelLocked?: boolean;
 }
 
 // Helper function to determine if a model is likely free
@@ -113,6 +116,13 @@ export const ModelSelector = ({
   modelList,
   providerList,
   modelLoading,
+
+  /*
+   * The account can pin the provider's model. Both dropdowns are then read-only:
+   * the lock icon and tooltip replace the caret, so a disabled picker never looks
+   * like a broken one.
+   */
+  modelLocked = false,
 }: ModelSelectorProps) => {
   const [modelSearchQuery, setModelSearchQuery] = useState('');
   const [debouncedModelSearchQuery, setDebouncedModelSearchQuery] = useState('');
@@ -451,9 +461,18 @@ export const ModelSelector = ({
             'focus-within:outline-none focus-within:ring-2 focus-within:ring-bolt-elements-focus',
             'transition-all cursor-pointer',
             isProviderDropdownOpen ? 'ring-2 ring-bolt-elements-focus' : undefined,
+            modelLocked ? 'cursor-not-allowed opacity-75' : undefined,
           )}
-          onClick={() => setIsProviderDropdownOpen(!isProviderDropdownOpen)}
+          onClick={() => {
+            if (!modelLocked) {
+              setIsProviderDropdownOpen(!isProviderDropdownOpen);
+            }
+          }}
           onKeyDown={(e) => {
+            if (modelLocked) {
+              return;
+            }
+
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               setIsProviderDropdownOpen(!isProviderDropdownOpen);
@@ -488,16 +507,23 @@ export const ModelSelector = ({
               )}
               {provider?.name || 'Select provider'}
             </div>
-            <div
-              className={classNames(
-                'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',
-                isProviderDropdownOpen ? 'rotate-180' : undefined,
-              )}
-            />
+            {modelLocked ? (
+              <div
+                className="i-ph:lock-simple w-4 h-4 text-bolt-elements-textSecondary opacity-75"
+                title="Provider and model are set by your account"
+              />
+            ) : (
+              <div
+                className={classNames(
+                  'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',
+                  isProviderDropdownOpen ? 'rotate-180' : undefined,
+                )}
+              />
+            )}
           </div>
         </div>
 
-        {isProviderDropdownOpen && (
+        {isProviderDropdownOpen && !modelLocked && (
           <div
             className="absolute z-20 w-full mt-1 py-1 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-lg"
             role="listbox"
@@ -644,9 +670,18 @@ export const ModelSelector = ({
             'focus-within:outline-none focus-within:ring-2 focus-within:ring-bolt-elements-focus',
             'transition-all cursor-pointer',
             isModelDropdownOpen ? 'ring-2 ring-bolt-elements-focus' : undefined,
+            modelLocked ? 'cursor-not-allowed opacity-75' : undefined,
           )}
-          onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
+          onClick={() => {
+            if (!modelLocked) {
+              setIsModelDropdownOpen(!isModelDropdownOpen);
+            }
+          }}
           onKeyDown={(e) => {
+            if (modelLocked) {
+              return;
+            }
+
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               setIsModelDropdownOpen(!isModelDropdownOpen);
@@ -660,16 +695,23 @@ export const ModelSelector = ({
         >
           <div className="flex items-center justify-between">
             <div className="truncate">{modelList.find((m) => m.name === model)?.label || 'Select model'}</div>
-            <div
-              className={classNames(
-                'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',
-                isModelDropdownOpen ? 'rotate-180' : undefined,
-              )}
-            />
+            {modelLocked ? (
+              <div
+                className="i-ph:lock-simple w-4 h-4 text-bolt-elements-textSecondary opacity-75"
+                title="Model is set by your account"
+              />
+            ) : (
+              <div
+                className={classNames(
+                  'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',
+                  isModelDropdownOpen ? 'rotate-180' : undefined,
+                )}
+              />
+            )}
           </div>
         </div>
 
-        {isModelDropdownOpen && (
+        {isModelDropdownOpen && !modelLocked && (
           <div
             className="absolute z-10 w-full mt-1 py-1 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-lg"
             role="listbox"

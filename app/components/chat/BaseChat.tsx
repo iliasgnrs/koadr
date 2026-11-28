@@ -59,6 +59,7 @@ interface BaseChatProps {
   provider?: ProviderInfo;
   setProvider?: (provider: ProviderInfo) => void;
   providerList?: ProviderInfo[];
+  modelLocked?: boolean;
   handleStop?: () => void;
   sendMessage?: (event: React.UIEvent, messageInput?: string) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
@@ -101,6 +102,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       provider,
       setProvider,
       providerList,
+      modelLocked,
       input = '',
       enhancingPrompt,
       handleInputChange,
@@ -481,6 +483,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   provider={provider}
                   setProvider={setProvider}
                   providerList={providerList || (PROVIDER_LIST as ProviderInfo[])}
+                  modelLocked={modelLocked}
                   model={model}
                   setModel={setModel}
                   modelList={modelList}

@@ -110,6 +110,7 @@ const PROVIDER_SETTING_FIELDS = [
   'enabled',
   'baseUrl',
   'selectedModel',
+  'lockedModel',
   'model',
   'contextWindow',
   'maxTokenAllowed',
@@ -117,6 +118,13 @@ const PROVIDER_SETTING_FIELDS = [
 
 const PROVIDER_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_PROVIDERS = 100;
+
+/*
+ * Providers a provisioned account pins. They are applied last so MAX_PROVIDERS
+ * other entries cannot push them out: `app_meta` is what the picker reads, but
+ * the account copy is what configures the provider.
+ */
+const PINNED_CANDIDATES = ['Deepseek'] as const;
 
 /**
  * Sanitize provider settings coming from a client or from the database.
@@ -139,15 +147,27 @@ export function normaliseProviderSettings(
     return INVALID_PROVIDER_SETTINGS;
   }
 
-  const entries = Object.entries(value as Record<string, unknown>).slice(0, MAX_PROVIDERS);
+  const isPinned = ([name]: [string, unknown]) => (PINNED_CANDIDATES as readonly string[]).includes(name);
+  const all = Object.entries(value as Record<string, unknown>);
+  const pinned = all.filter(isPinned);
 
-  if (entries.some(([name]) => !PROVIDER_NAME_PATTERN.test(name))) {
+  /*
+   * Pinned entries are reserved before the limit applies: the client appends them
+   * last, so a plain `slice(0, MAX_PROVIDERS)` would drop them before anything
+   * else once the map is full.
+   */
+  const orderedEntries = [
+    ...all.filter((entry) => !isPinned(entry)).slice(0, MAX_PROVIDERS - pinned.length),
+    ...pinned,
+  ];
+
+  if (orderedEntries.some(([name]) => !PROVIDER_NAME_PATTERN.test(name))) {
     return INVALID_PROVIDER_SETTINGS;
   }
 
   const result: Record<string, unknown> = {};
 
-  for (const [name, entry] of entries) {
+  for (const [name, entry] of orderedEntries) {
     const settings = (entry as { settings?: unknown } | null)?.settings;
 
     if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {

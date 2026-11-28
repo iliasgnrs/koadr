@@ -127,6 +127,29 @@ describe('normaliseProviderSettings', () => {
   it('drops entries with nothing usable left', () => {
     expect(normaliseProviderSettings({ Groq: { settings: { models: ['x'] } } })).toEqual({});
   });
+
+  it('keeps a locked model so a pinned provider survives the round trip', () => {
+    expect(
+      normaliseProviderSettings({
+        Deepseek: { settings: { enabled: true, selectedModel: 'deepseek-v4-flash', lockedModel: true } },
+      }),
+    ).toEqual({
+      Deepseek: { settings: { enabled: true, selectedModel: 'deepseek-v4-flash', lockedModel: true } },
+    });
+  });
+
+  it('cannot page the pinned DeepSeek provider out of the provider limit', () => {
+    // Every filler sorts before `Deepseek`, so a plain slice would drop the pin.
+    const filler = Object.fromEntries(
+      Array.from({ length: 100 }, (_, index) => [`A${index}`, { settings: { enabled: true } }]),
+    );
+    const result = normaliseProviderSettings({
+      ...filler,
+      Deepseek: { settings: { enabled: true, selectedModel: 'deepseek-v4-flash' } },
+    }) as Record<string, unknown>;
+
+    expect(result.Deepseek).toEqual({ settings: { enabled: true, selectedModel: 'deepseek-v4-flash' } });
+  });
 });
 
 describe('applyProviderSettings', () => {

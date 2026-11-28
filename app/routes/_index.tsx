@@ -8,7 +8,12 @@ import { FirstRunOnboarding } from '~/components/onboarding/FirstRunOnboarding';
 import BackgroundRays from '~/components/ui/BackgroundRays';
 import { requireUser } from '~/lib/auth-guard';
 import { loadConnections } from '~/lib/connections-client';
-import { beginApplyingRemote, endApplyingRemote, syncSettingsFromServer } from '~/lib/settings-client';
+import {
+  beginApplyingRemote,
+  endApplyingRemote,
+  fetchModelLocked,
+  syncSettingsFromServer,
+} from '~/lib/settings-client';
 import { applyProviderSettings } from '~/lib/settings-sync';
 import { hydrateGitHubConnection } from '~/lib/stores/githubConnection';
 import { hydrateGitLabConnection } from '~/lib/stores/gitlabConnection';
@@ -117,6 +122,28 @@ export default function Index() {
             applied.providerSettings as Record<string, { settings?: object }>,
           ),
         );
+      }
+
+      /*
+       * A pinned model is re-applied from the server after the account copy is in
+       * place: the picker is then locked, and because the sync writes only provider
+       * settings the device already holds, the push that follows keeps the pin.
+       */
+      const pinned = providersStore.get().Deepseek.settings;
+
+      /*
+       * Not awaited: the lock is one extra request, and blocking the rest of the
+       * sync on it would delay provider auto-enable on a slow connection.
+       */
+      if (pinned?.selectedModel) {
+        void fetchModelLocked('Deepseek').then((locked) => {
+          if (locked && !cancelled) {
+            providersStore.setKey('Deepseek', {
+              ...providersStore.get().Deepseek,
+              settings: { ...providersStore.get().Deepseek.settings, enabled: true, lockedModel: true },
+            });
+          }
+        });
       }
 
       /*

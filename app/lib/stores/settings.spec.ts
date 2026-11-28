@@ -13,8 +13,14 @@ const fetchMock = vi.fn();
 
 vi.stubGlobal('fetch', fetchMock);
 
-const { initializeProviders, markProviderSettingsStored, providersStore, updateProviderSettings, updateSelectedModel } =
-  await import('./settings');
+const {
+  initializeProviders,
+  isModelLocked,
+  markProviderSettingsStored,
+  providersStore,
+  updateProviderSettings,
+  updateSelectedModel,
+} = await import('./settings');
 
 /**
  * Writes reach /api/settings after the sync debounce, so the timer is advanced
@@ -71,6 +77,18 @@ describe('provider settings persistence', () => {
 
     expect(providersStore.get().Ollama.settings.enabled).toBe(true);
     await expect(debouncedWrites()).resolves.toBe(1);
+  });
+
+  it('reports a pinned model as locked and leaves an ordinary selection editable', () => {
+    expect(isModelLocked('Deepseek')).toBe(false);
+
+    providersStore.setKey('Deepseek', {
+      name: 'Deepseek',
+      settings: { enabled: true, selectedModel: 'deepseek-v4-flash', lockedModel: true },
+    } as never);
+
+    expect(isModelLocked('Deepseek')).toBe(true);
+    expect(isModelLocked('Ollama')).toBe(false);
   });
 
   it('records the picked model on the provider so it syncs to other devices', async () => {

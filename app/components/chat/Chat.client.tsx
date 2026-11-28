@@ -151,6 +151,12 @@ export const ChatImpl = memo(
 
     const [llmErrorAlert, setLlmErrorAlert] = useState<LlmErrorAlertType | undefined>(undefined);
 
+    /*
+     * The picker follows the provider's account settings, not its own state:
+     * `selectedModel` there is the server copy, and `lockedModel` is the account
+     * pin. Reading both from one effect keeps them consistent, and unifies the
+     * model choice with the "cookie is only a pre-sync cache" rule.
+     */
     const [model, setModel] = useState(() => {
       // Cookie is a pre-sync cache; the account copy lands with the settings sync.
       return Cookies.get('selectedModel') || DEFAULT_MODEL;
@@ -163,16 +169,19 @@ export const ChatImpl = memo(
     /*
      * The account copy of the model choice is authoritative once the settings
      * sync lands: the cookie is only this device's cache. This is what makes a
-     * phone open on the model picked on the desktop.
+     * phone open on the model picked on the desktop, and it is also how a pinned
+     * model reaches the picker.
      */
+    const providerSettings = providers[provider.name]?.settings;
+
     useEffect(() => {
-      const stored = providers[provider.name]?.settings.selectedModel;
+      const stored = providerSettings?.selectedModel;
 
       if (typeof stored === 'string' && stored) {
         setModel((current) => (current === stored ? current : stored));
         Cookies.set('selectedModel', stored, { expires: 30 });
       }
-    }, [providers, provider.name]);
+    }, [providerSettings]);
 
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
@@ -1202,6 +1211,7 @@ export const ChatImpl = memo(
         provider={provider}
         setProvider={handleProviderChange}
         providerList={activeProviders}
+        modelLocked={providerSettings?.lockedModel === true}
         handleInputChange={(e) => {
           onTextareaChange(e);
           debouncedCachePrompt(e);
