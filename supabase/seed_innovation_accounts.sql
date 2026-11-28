@@ -81,20 +81,47 @@ upserted as (
 -- ON CONFLICT DO UPDATE writes every row on a re-run, so these are all seven.
 seeded as (
   select count(*) as n from upserted
-),
-inserted_identities as (
-  insert into auth.identities (provider_id, user_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
-  select
-    u.id::text,
-    u.id,
-    'email',
-    jsonb_build_object('sub', u.id::text, 'email', u.email, 'email_verified', true),
-    now(), now(), now()
-  from auth.users u
-  join accounts a on a.email = u.email
-  on conflict (provider_id, provider) do nothing
 )
-select (select n from seeded) as accounts_upserted;
+select (select n from seeded) as accounts_upserted \gset
+
+/*
+ * Identities must be a plain statement, not a data-modifying CTE: Postgres only
+ * runs a CTE whose rows are consumed, and an identity insert whose result nobody
+ * reads is silently skipped. That leaves accounts that can reset a password but
+ * whose mail flows have no identity row to hang off.
+ */
+
+insert into auth.identities (provider_id, user_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+select
+  u.id::text,
+  u.id,
+  'email',
+  jsonb_build_object('sub', u.id::text, 'email', u.email, 'email_verified', true),
+  now(), now(), now()
+from auth.users u
+where u.email like 'innovation%@gnrs.gr'
+on conflict (provider_id, provider) do nothing;
+
+-- A password sign-in joins identities, so a missing row is a broken account.
+do $$
+begin
+  if (
+    select count(*)
+      from auth.identities i
+      join auth.users u on u.id = i.user_id
+     where u.email like 'innovation%@gnrs.gr'
+       and i.provider = 'email'
+  ) <> 7 then
+    raise exception 'Expected 7 email identities, found %', (
+      select count(*)
+        from auth.identities i
+        join auth.users u on u.id = i.user_id
+       where u.email like 'innovation%@gnrs.gr'
+         and i.provider = 'email'
+    );
+  end if;
+end;
+$$;
 
 /*
  * A profile row exists for every account by now (the signup trigger seeded it).
