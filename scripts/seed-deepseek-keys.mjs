@@ -17,7 +17,11 @@ import { dirname, resolve } from 'node:path';
 import dotenv from 'dotenv';
 import { Client } from 'pg';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+/*
+ * `KOADR_APP_ROOT` overrides the repo layout for images that copy sources into a
+ * subdirectory (the production Dockerfile puts them in /app/app).
+ */
+const root = process.env.KOADR_APP_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 dotenv.config({ path: resolve(root, '.env'), quiet: true });
 
