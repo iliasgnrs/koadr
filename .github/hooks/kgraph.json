@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "type": "command",
+        "command": "KGRAPH_PROJECT_ROOT=\"/home/dell/Projects/koadr\" KGRAPH_PROJECT=\"iliasgnrs-koadr\" \"/usr/bin/node\" \"/home/dell/Projects/wp-hosting/kgraph/bin/kgraph.js\" hooks sync --quiet",
+        "timeout": 20
+      }
+    ],
+    "ToolCompleted": [
+      {
+        "type": "command",
+        "command": "KGRAPH_PROJECT_ROOT=\"/home/dell/Projects/koadr\" KGRAPH_PROJECT=\"iliasgnrs-koadr\" \"/usr/bin/node\" \"/home/dell/Projects/wp-hosting/kgraph/bin/kgraph.js\" hooks run",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "type": "command",
+        "command": "KGRAPH_PROJECT_ROOT=\"/home/dell/Projects/koadr\" KGRAPH_PROJECT=\"iliasgnrs-koadr\" \"/usr/bin/node\" \"/home/dell/Projects/wp-hosting/kgraph/bin/kgraph.js\" hooks run",
+        "timeout": 10
+      }
+    ]
+  }
+}
