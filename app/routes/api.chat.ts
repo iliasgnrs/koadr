@@ -28,13 +28,14 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
+import { enforcePinnedModel, getModelLocks, type ModelLocks } from '~/lib/.server/model-locks';
 import { getApiKeysForRequest, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { getUser } from '~/lib/auth-guard';
 import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
 import { LLMManager } from '~/lib/modules/llm/manager';
-import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
+import { createMessage, getFirstTextPart, getMessageParts, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
 import { PLUGINS_ENABLED } from '~/lib/plugins/flags';
 import { getProjectToolNames, projectToolDefinitions } from '~/lib/runtime/projectMcp.shared';
@@ -42,10 +43,56 @@ import { withSecurity } from '~/lib/security';
 import { MCPService } from '~/lib/services/mcpService';
 import type { ContextAnnotation, ProgressAnnotation, ToolCallAnnotation } from '~/types/context';
 import type { IProviderSetting } from '~/types/model';
-import { WORK_DIR } from '~/utils/constants';
+import { MODEL_REGEX, PROVIDER_REGEX, WORK_DIR } from '~/utils/constants';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('api.chat');
+
+/**
+ * Point a user message at the account's pinned model.
+ *
+ * The requested model travels inside the message text, and the agent loop, the
+ * provider lookup and the stream call all read it from there so they agree. A
+ * model the account does not pin is left exactly as sent.
+ */
+function withPinnedModel<T extends { role?: string }>(message: T, locks: ModelLocks): T {
+  if (message.role !== 'user') {
+    return message;
+  }
+
+  const text = getFirstTextPart(message);
+  const providerMatch = text.match(PROVIDER_REGEX);
+  const modelMatch = text.match(MODEL_REGEX);
+
+  if (!providerMatch || !modelMatch) {
+    return message;
+  }
+
+  const model = enforcePinnedModel(locks, providerMatch[1], modelMatch[1], (line) => logger.info(line));
+
+  if (model === modelMatch[1]) {
+    return message;
+  }
+
+  const rewrite = (value: string) => value.replace(MODEL_REGEX, `[Model: ${model}]\n\n`);
+  const parts = getMessageParts(message);
+
+  const pinned = parts
+    ? {
+        parts: parts.map((part) =>
+          part?.type === 'text' && typeof part.text === 'string' ? { ...part, text: rewrite(part.text) } : part,
+        ),
+      }
+    : {};
+
+  return {
+    ...message,
+    ...pinned,
+    ...('content' in message && typeof (message as { content?: unknown }).content === 'string'
+      ? { content: rewrite((message as { content: string }).content) }
+      : {}),
+  } as T;
+}
 
 export const action = withSecurity(chatAction, {
   allowedMethods: ['POST'],
@@ -80,7 +127,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     connectorEnabled,
   } = body;
 
-  const messages = asMessages(body.messages);
+  const user = getUser(context);
+  const modelLocks = user ? await getModelLocks(user.id) : {};
+  const messages = asMessages(body.messages).map((message) => withPinnedModel(message, modelLocks));
   const starterBuild = chatMode === 'build' ? getStarterBuildProgress(messages) : getStarterBuildProgress([]);
   const agentLoopEnabled = chatMode === 'build' && (agentMode || starterBuild.status !== 'inactive');
   const agentProgress = getAgentLoopProgress(messages, agentLoopEnabled);
@@ -88,7 +137,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const designScheme = asDesignScheme(body.designScheme);
 
   const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = await getApiKeysForRequest(cookieHeader, getUser(context)?.id);
+  const apiKeys = await getApiKeysForRequest(cookieHeader, user?.id);
   const providerSettings: Record<string, IProviderSetting> = getProviderSettingsFromCookie(cookieHeader);
 
   /*
