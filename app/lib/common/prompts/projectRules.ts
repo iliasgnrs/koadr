@@ -12,8 +12,8 @@ const RULES_TAG_CLOSE = '<' + '/project_rules>';
 export const PROJECT_RULES = projectRules.trim();
 
 /** Wraps the rulebook for the system prompt; empty input yields no block at all. */
-export function withProjectRules(prompt: string, rules: string = PROJECT_RULES): string {
-  const trimmed = rules.trim();
+export function withProjectRules(prompt: string, rules: string | null = PROJECT_RULES): string {
+  const trimmed = rules?.trim();
 
   if (!trimmed || prompt.includes(RULES_TAG)) {
     return prompt;

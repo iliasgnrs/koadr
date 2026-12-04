@@ -1,6 +1,13 @@
-import { streamText as _streamText, type ModelMessage, type UIMessage } from 'ai';
+import { streamText as _streamText, type LanguageModel, type ModelMessage, type UIMessage } from 'ai';
 import { withAgentStreamDeadlines, withAgentToolCallRecovery } from './agent-stream';
-import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel, type FileMap } from './constants';
+import {
+  CHAT_MAX_OUTPUT_TOKENS,
+  MAX_TOKENS,
+  PROVIDER_COMPLETION_LIMITS,
+  isReasoningModel,
+  type FileMap,
+} from './constants';
+import { shouldSplitSystemMessages } from './context-optimization';
 import { prepareModelMessages } from './model-messages';
 import { withDevelopmentCommentaryWorkstyle } from './prompt-workstyle';
 import { createFilesContext, extractPropertiesFromMessage } from './utils';
@@ -9,6 +16,7 @@ import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { withProjectRules } from '~/lib/common/prompts/projectRules';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
 import { LLMManager } from '~/lib/modules/llm/manager';
+import DeepseekProvider from '~/lib/modules/llm/providers/deepseek';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { IProviderSetting } from '~/types/model';
@@ -33,6 +41,7 @@ type DerivedStreamOptions = Omit<
 
 export interface StreamingOptions extends DerivedStreamOptions {
   messages: ModelMessage[];
+
   system?: string;
   onToolCallRetry?: () => void;
   supabaseConnection?: {
@@ -80,7 +89,13 @@ export async function streamText(props: {
    * `messages` is excluded because this module builds the prompt itself from
    * the top-level `messages` prop; callers only supply the remaining options.
    */
-  options?: Omit<StreamingOptions, 'messages'>;
+  options?: Omit<StreamingOptions, 'messages'> & {
+    /*
+     * A pre-built model instance. Tests and embedders use it instead of a
+     * provider/model id, which would need an API key just to be resolved.
+     */
+    model?: LanguageModel;
+  };
   apiKeys?: Record<string, string>;
   files?: FileMap;
   providerSettings?: Record<string, IProviderSetting>;
@@ -175,6 +190,11 @@ export async function streamText(props: {
 
   let modelDetails = staticModels.find((m) => m.name === currentModel);
 
+  if (!modelDetails && options?.model) {
+    // A pre-built model instance needs no provider lookup or API key.
+    modelDetails = { name: currentModel, label: currentModel, provider: provider.name } as never;
+  }
+
   if (!modelDetails) {
     const modelsList = [
       ...(provider.staticModels || []),
@@ -217,13 +237,20 @@ export async function streamText(props: {
    * practical default via `getCompletionTokenLimitHint`.
    */
   const providerTokenHint = provider.getCompletionTokenLimitHint?.();
-  const safeMaxTokens = providerTokenHint ? Math.min(dynamicMaxTokens, providerTokenHint) : dynamicMaxTokens;
+
+  /*
+   * Chat steps stream code and tool arguments, not essays. The provider hint
+   * (32k on DeepSeek) is still a ceiling the agent pays for on every step; 8k
+   * covers a large file patch while cutting the long-codegen tail.
+   */
+  const chatTokenHint = Math.min(providerTokenHint ?? dynamicMaxTokens, CHAT_MAX_OUTPUT_TOKENS);
+  const safeMaxTokens = Math.min(dynamicMaxTokens, chatTokenHint);
 
   logger.info(
     `Token limits for model ${modelDetails.name}: maxTokens=${safeMaxTokens}, maxTokenAllowed=${modelDetails.maxTokenAllowed}, maxCompletionTokens=${modelDetails.maxCompletionTokens}`,
   );
 
-  let systemPrompt =
+  const basePrompt =
     PromptLibrary.getPropmtFromLibrary(promptId || 'default', {
       cwd: WORK_DIR,
       allowedHtmlElements: allowedHTMLElements,
@@ -238,12 +265,11 @@ export async function streamText(props: {
     }) ?? getSystemPrompt();
 
   // Inject workstyle commentary guidance for build mode
-  if (chatMode === 'build') {
-    systemPrompt = withDevelopmentCommentaryWorkstyle(systemPrompt);
-  }
+  const workstylePrompt = chatMode === 'build' ? withDevelopmentCommentaryWorkstyle(basePrompt) : basePrompt;
 
-  if (chatMode === 'build' && agentMode && !options?.prepareStep) {
-    systemPrompt = `${systemPrompt}
+  const agentWorkflowPrompt =
+    chatMode === 'build' && agentMode && !options?.prepareStep
+      ? `${workstylePrompt}
 
 <agent_mode_workflow>
   The user enabled Agent Mode for this build request. Work autonomously through the available project tools, within the request's tool-step limit.
@@ -252,13 +278,19 @@ export async function streamText(props: {
   - Run the requested app/program, then the smallest relevant available checks. Inspect actual outputs and exit codes. If a check fails, patch its cause and rerun it; edits invalidate earlier passing checks.
   - Call agent_complete with successful tool evidence for every planned criterion. If blocked or the task limit is reached, clearly state unmet criteria and failed or missing checks.
   - Do not claim a task or check is complete without tool evidence. Keep the plan focused on the user's request and do not invent extra work.
-</agent_mode_workflow>`;
-  }
+</agent_mode_workflow>`
+      : workstylePrompt;
+
+  /*
+   * Blocks that change within a conversation go last, so the provider's prefix
+   * cache keeps the long stable rulebook above them (see prompt-layout.spec.ts).
+   */
+  let volatilePrompt = '';
 
   if (chatMode === 'build' && contextFiles && contextOptimization) {
     const codeContext = createFilesContext(contextFiles, true);
 
-    systemPrompt = `${systemPrompt}
+    volatilePrompt += `
 
     Below is the artifact containing the context loaded into context buffer for you to have knowledge of and might need changes to fullfill current user request.
     CONTEXT BUFFER:
@@ -268,7 +300,7 @@ export async function streamText(props: {
     `;
 
     if (summary) {
-      systemPrompt = `${systemPrompt}
+      volatilePrompt += `
       below is the chat history till now
       CHAT SUMMARY:
       ---
@@ -304,7 +336,7 @@ export async function streamText(props: {
     const lockedFilesListString = Array.from(effectiveLockedFilePaths)
       .map((filePath) => `- ${filePath}`)
       .join('\n');
-    systemPrompt = `${systemPrompt}
+    volatilePrompt += `
 
     IMPORTANT: The following files are locked and MUST NOT be modified in any way. Do not suggest or make any changes to these files. You can proceed with the request but DO NOT make any changes to these files specifically:
     ${lockedFilesListString}
@@ -317,10 +349,41 @@ export async function streamText(props: {
   logger.info(`Sending llm call to ${provider.name} with model ${modelDetails.name}`);
 
   // Every chat carries the workspace rulebook (app/lib/common/prompts/project-rules.md).
-  systemPrompt = withProjectRules(systemPrompt);
+  const stablePrompt = withProjectRules(agentWorkflowPrompt, chatMode === 'discuss' ? null : undefined);
+
+  /*
+   * Stable rules first, per-turn state after them, so a provider that caches a
+   * prompt prefix keeps the long rulebook (see prompt-layout.spec.ts).
+   */
+  const systemMessages: string[] = [stablePrompt, volatilePrompt].filter((block) => block.trim().length > 0);
 
   // Log reasoning model detection and token parameters
   const isReasoning = isReasoningModel(modelDetails.name);
+
+  const splitSystemMessages = shouldSplitSystemMessages({
+    chatMode,
+    hasAgentStepState: Boolean(agentMode || options?.prepareStep),
+    hasVolatilePrompt: volatilePrompt.trim().length > 0,
+    modelName: modelDetails.name,
+    providerName: provider.name,
+  });
+
+  if (splitSystemMessages) {
+    /*
+     * UI messages, so the SDK's own conversion produces one model system message
+     * per block; a model-role message here would be rejected as a bad role.
+     */
+    processedMessages = [
+      ...systemMessages.map((content) => ({
+        role: 'system' as const,
+        parts: [{ type: 'text' as const, text: content }],
+      })),
+      ...processedMessages,
+    ];
+  }
+
+  const systemPrompt = systemMessages.join('\n\n');
+
   logger.info(
     `Model "${modelDetails.name}" is reasoning model: ${isReasoning}, using ${isReasoning ? 'maxCompletionTokens' : 'maxTokens'}: ${safeMaxTokens}`,
   );
@@ -395,22 +458,49 @@ export async function streamText(props: {
     };
   }
 
-  const selectedModel = provider.getModelInstance({
-    model: modelDetails.name,
-    serverEnv,
-    apiKeys,
-    providerSettings,
-  });
+  const selectedModel =
+    options?.model ??
+    provider.getModelInstance({
+      model: modelDetails.name,
+      serverEnv,
+      apiKeys,
+      providerSettings,
+    });
   const boundedModel =
     forwardedOptions.streamRetries !== undefined ? withAgentStreamDeadlines(selectedModel) : selectedModel;
+  const cheapThinking =
+    chatMode === 'build' ? DeepseekProvider.thinkingDisabledProviderOptions(modelDetails.name) : undefined;
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
-    system: [chatMode === 'build' ? systemPrompt : withProjectRules(discussPrompt()), additionalSystemInstructions]
-      .filter((instruction): instruction is string => typeof instruction === 'string' && instruction.length > 0)
-      .join('\n\n'),
+
+    /*
+     * In the cacheable layout the rules travel as system messages; the rest (the
+     * Discuss prompt, per-request instructions) still belongs in `system`, which
+     * the SDK places after those messages.
+     */
+    ...(splitSystemMessages
+      ? {
+          system: additionalSystemInstructions,
+          allowSystemInMessages: true,
+        }
+      : {
+          system: [
+            chatMode === 'build' ? systemPrompt : withProjectRules(discussPrompt()),
+            additionalSystemInstructions,
+          ]
+            .filter((instruction): instruction is string => typeof instruction === 'string' && instruction.length > 0)
+            .join('\n\n'),
+        }),
     ...tokenParams,
     messages: await prepareModelMessages(processedMessages as UIMessage[]),
     ...forwardedOptions,
+    ...(cheapThinking
+      ? {
+          providerOptions: forwardedOptions.providerOptions
+            ? ({ ...cheapThinking, ...forwardedOptions.providerOptions } as typeof forwardedOptions.providerOptions)
+            : cheapThinking,
+        }
+      : {}),
 
     ...(onChunk ? { onChunk } : {}),
 

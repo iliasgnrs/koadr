@@ -6,6 +6,12 @@
 export const MAX_TOKENS = 128000;
 
 /*
+ * Per-step output cap for chat/agent requests. Summaries and context selection
+ * have their own calls and keep the provider hint.
+ */
+export const CHAT_MAX_OUTPUT_TOKENS = 8000;
+
+/*
  * Provider-specific default completion token limits
  * Used as fallbacks when model doesn't specify maxCompletionTokens
  */

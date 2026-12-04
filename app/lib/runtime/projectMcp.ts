@@ -14,7 +14,14 @@ import { path } from '~/utils/path';
 
 const MAX_TEXT_BYTES = 256_000;
 const MAX_LIST_RESULTS = 500;
-const MAX_OUTPUT_CHARS = 32_000;
+
+/*
+ * Command output goes back into the model context, and a `docker build` or an
+ * image transfer can produce megabytes of progress lines. 8k chars (~2k tokens)
+ * is enough to see a failure; the tail is kept because that is where the exit
+ * status and stack trace land.
+ */
+const MAX_OUTPUT_CHARS = 8_000;
 
 interface ProcessRecord {
   command: string;

@@ -17,8 +17,7 @@ export default class DeepseekProvider extends BaseProvider {
    * thinking mode by default, where the API answers 400 for a forced tool_choice.
    * Legacy v3 ids accept it.
    */
-  supportsToolChoice = (model: string) =>
-    !(model.includes('deepseek-v4') || model.startsWith('deepseek-flash') || model.startsWith('deepseek-pro'));
+  supportsToolChoice = (model: string) => !this.isThinkingModel(model);
 
   /*
    * V4 reports a 384k output ceiling, but that is a maximum, not a sensible
@@ -27,6 +26,23 @@ export default class DeepseekProvider extends BaseProvider {
    * default at 32k.
    */
   getCompletionTokenLimitHint = () => 32_000;
+
+  /** The SDK enables thinking mode for V4 models by default. */
+  isThinkingModel = (model: string) => DeepseekProvider.isThinkingModelName(model);
+
+  static isThinkingModelName(model: string) {
+    return model.includes('deepseek-v4') || model.startsWith('deepseek-flash') || model.startsWith('deepseek-pro');
+  }
+
+  /**
+   * Thinking is billed as output tokens on every step, and build turns are
+   * tool-driven rather than reasoning-driven, so the chat call turns it off.
+   */
+  static thinkingDisabledProviderOptions(
+    model: string,
+  ): Record<string, { thinking: { type: 'disabled' } }> | undefined {
+    return DeepseekProvider.isThinkingModelName(model) ? { deepseek: { thinking: { type: 'disabled' } } } : undefined;
+  }
 
   staticModels: ModelInfo[] = [
     {
