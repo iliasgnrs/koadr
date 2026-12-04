@@ -57,6 +57,11 @@ const records: Record<string, { id: string; urlId: string }> = {
   3: { id: '3', urlId: '3' },
 };
 
+vi.mock('./remote-chats', () => ({
+  saveChatNow: vi.fn().mockResolvedValue(undefined),
+  pushChatSnapshot: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('./chatCache', () => ({
   getCachedMessages: vi.fn(async (_db: unknown, routeId: string) => {
     const record = records[routeId];

@@ -27,4 +27,8 @@ describe('chat save guards', () => {
       { field: 'messages[2].id', reason: 'missing message id' },
     ]);
   });
+
+  it('accepts a snapshot-only write', () => {
+    expect(findChatSaveProblems({ id: '3', snapshot: { chatIndex: 'a', files: {} } })).toEqual([]);
+  });
 });

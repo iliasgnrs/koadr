@@ -81,6 +81,24 @@ export async function action({ context, request }: ActionFunctionArgs) {
       return fail('Chat with an id is required');
     }
 
+    /*
+     * A snapshot-only write (`{ id, snapshot }`) updates an existing chat's files
+     * and carries no messages; requiring them here made every project snapshot
+     * fail with a 400, so a second device had the conversation but no project.
+     */
+    const snapshotChat = chat as StoredChat & { snapshot?: unknown };
+    const snapshotOnly = chat.messages === undefined && snapshotChat.snapshot !== undefined;
+
+    if (snapshotOnly) {
+      if (Object.keys(chat).some((field) => field !== 'id' && field !== 'snapshot')) {
+        return fail('A snapshot-only write may carry only id and snapshot');
+      }
+
+      await setChatSnapshot(user.id, chat.id, snapshotChat.snapshot);
+
+      return Response.json({ ok: true });
+    }
+
     if (!Array.isArray(chat.messages)) {
       return fail('messages must be an array');
     }

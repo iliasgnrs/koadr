@@ -37,6 +37,10 @@ export function findChatSaveProblems(chat: Record<string, unknown>): ChatSavePro
     }
   }
 
+  /*
+   * A snapshot-only write (`{ id, snapshot }`) carries no messages: it updates the
+   * project files of a chat that already exists, so only the field list applies.
+   */
   if (!Array.isArray(chat.messages)) {
     return problems;
   }

@@ -179,3 +179,17 @@ describe('/api/chats', () => {
     expect(response.status).toBe(500);
   });
 });
+
+describe('snapshot-only writes', () => {
+  it('updates the snapshot without requiring messages', async () => {
+    const response = await call(action, {
+      request: request('POST', { chat: { id: 'c1', snapshot: { chatIndex: 'm1', files: {} } } }),
+      params: {},
+      context: { user },
+    });
+
+    expect(response.status).toBe(200);
+    expect(store.setChatSnapshot).toHaveBeenCalledWith(user.id, 'c1', { chatIndex: 'm1', files: {} });
+    expect(store.upsertChat).not.toHaveBeenCalled();
+  });
+});

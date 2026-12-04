@@ -19,17 +19,17 @@ export interface RemoteChat {
 }
 
 /**
- * chatId -> the write currently in flight.
+ * Persist a chat to the account now.
  *
- * The 1.2 s debounce this replaced was the bug: a chat written locally and then
- * reloaded, closed or navigated within that window never reached the account, and
- * the failure was silent. The symptom was history that existed on the browser
- * (and so on localhost) but not in the deployed database.
+ * Resolves to `undefined` when the account has it, or to the reason it does not:
+ * `conflict` means the id belongs to another account (chat ids are per-browser
+ * counters, so "1" is taken), anything else is a transient failure. The caller
+ * decides what to do, because showing a chat as saved when the account never got
+ * it is what made history disappear between devices.
  */
-const inFlight = new Map<string, Promise<void>>();
-const trailing = new Map<string, RemoteChat>();
+export type ChatSaveFailure = 'conflict' | 'failed';
 
-async function push(chat: RemoteChat): Promise<void> {
+export async function saveChatNow(chat: RemoteChat): Promise<ChatSaveFailure | undefined> {
   try {
     const response = await fetch('/api/chats', {
       method: 'POST',
@@ -38,55 +38,18 @@ async function push(chat: RemoteChat): Promise<void> {
       credentials: 'same-origin',
     });
 
-    if (!response.ok) {
-      console.error(`Chat ${chat.id} was not saved to the account (HTTP ${response.status})`);
+    if (response.ok) {
+      return undefined;
     }
+
+    console.error(`Chat ${chat.id} was not saved to the account (HTTP ${response.status})`);
+
+    return response.status === 409 ? 'conflict' : 'failed';
   } catch {
-    // Offline or signed out: the local copy is already written and the next save retries.
+    console.error(`Chat ${chat.id} was not saved to the account (network error)`);
+
+    return 'failed';
   }
-}
-
-/**
- * Persist a chat to the account now.
- *
- * One write per chat is in flight; a newer snapshot queued meanwhile replaces
- * whatever was queued and goes out as soon as the current write settles. The
- * returned promise resolves when the chat is durable (or the attempt failed).
- */
-export function queueChatSave(chat: RemoteChat): Promise<void> {
-  const current = inFlight.get(chat.id);
-
-  if (current) {
-    trailing.set(chat.id, chat);
-
-    return current;
-  }
-
-  const write = push(chat)
-    .catch(() => undefined)
-    .finally(() => {
-      if (inFlight.get(chat.id) !== write) {
-        return;
-      }
-
-      inFlight.delete(chat.id);
-
-      const next = trailing.get(chat.id);
-
-      if (next) {
-        trailing.delete(chat.id);
-        void queueChatSave(next);
-      }
-    });
-
-  inFlight.set(chat.id, write);
-
-  return write;
-}
-
-/** Await every write still in flight, for a page that is about to unload. */
-export async function flushPendingChatSaves(): Promise<void> {
-  await Promise.all([...inFlight.values()]);
 }
 
 export async function fetchRemoteChats(): Promise<RemoteChat[] | null> {

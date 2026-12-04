@@ -13,10 +13,11 @@ import {
   createChatFromMessages,
   createChatWithNextId,
   setSnapshot,
+  deleteById,
   type IChatMetadata,
 } from './db';
 import { createMessage, getMessageAnnotations, hasMessageFlag, type AnyPart } from './messageMigration';
-import { flushPendingChatSaves, pushChatSnapshot, queueChatSave, type RemoteChat } from './remote-chats';
+import { pushChatSnapshot, saveChatNow, type RemoteChat } from './remote-chats';
 import type { Snapshot } from './types';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
@@ -441,37 +442,6 @@ ${value.content}
     return cleanup;
   }, [loadHistory, mixedId, db, navigate, searchParams]); // Added db, navigate, searchParams dependencies
 
-  /*
-   * The account copy is written with every save, but a request can still be in
-   * flight when the page goes away. `pagehide` fires on reload, tab close and
-   * back-forward navigation, and `visibilitychange` covers mobile backgrounding.
-   * `keepalive` is not used because a chat body exceeds its 64 KB budget; the
-   * flush below only has to outlive the navigation by one round trip.
-   */
-  useEffect(() => {
-    if (!loadHistory) {
-      return undefined;
-    }
-
-    const flush = () => {
-      void flushPendingChatSaves();
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        flush();
-      }
-    };
-
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [loadHistory]);
-
   const takeSnapshot = useCallback(
     async (chatRecordId: string, chatIdx: string, files: FileMap, chatSummary?: string) => {
       if (!chatRecordId || !db) {
@@ -691,34 +661,56 @@ ${value.content}
         }
 
         /*
-         * IndexedDB is the local cache; mirror the same snapshot to the account so
-         * history follows the user to another browser. Debounced inside
-         * queueChatSave, because this path runs on every streaming chunk.
-         *
-         * Deliberately after the local write: a failure here must not cost the
-         * user their local copy.
+         * IndexedDB is only this browser's cache; the account copy is the one a
+         * second device sees. Chat ids are local counters ("1", "2", ...), so they
+         * collide between accounts — a 409 means the id is taken and must be
+         * replaced before anything is shown as saved.
          */
-        const remoteChat: RemoteChat = {
-          id: finalChatId,
-          urlId: _urlId,
+        const buildRemoteChat = (id = finalChatId): RemoteChat => ({
+          id,
+          urlId: _urlId && _urlId !== finalChatId ? _urlId : id,
           description: description.get(),
           messages: [...archivedMessages, ...messages],
           timestamp: new Date().toISOString(),
           metadata: chatMetadata.get() as Record<string, unknown> | undefined,
-        };
+        });
+
+        const failure = await saveChatNow(buildRemoteChat());
+
+        let syncedChatId = finalChatId;
+
+        if (failure === 'conflict') {
+          const replacement = generateId();
+
+          if ((await saveChatNow(buildRemoteChat(replacement))) === undefined) {
+            syncedChatId = replacement;
+            chatId.set(replacement);
+            setUrlId(replacement);
+            await setMessages(db, replacement, [...archivedMessages, ...messages], replacement, description.get());
+
+            if (createdChat) {
+              await deleteById(db, finalChatId);
+            }
+          }
+        }
 
         /*
-         * Written with the local copy, not left to a timer: a reload, a tab close
-         * or a navigation used to drop the queued account copy, and that is how
-         * history that worked on localhost never reached the deployed server.
+         * If even the replacement could not be saved, the local copy stays as the
+         * only copy and the failure is already logged; nothing below pretends it
+         * reached the account.
          */
-        void queueChatSave(remoteChat);
+        if (syncedChatId === finalChatId && failure !== undefined) {
+          toast.error('This chat was saved in this browser only; the account copy failed.');
+
+          return;
+        }
 
         /*
          * The IndexedDB write may finish after a route change; invalidate its
          * cache as soon as it commits even when this job is now stale.
          */
         invalidateChatCache(finalChatId);
+        invalidateChatCache(syncedChatId);
 
         if (urlId) {
           invalidateChatCache(urlId);
@@ -740,8 +732,8 @@ ${value.content}
             return;
           }
 
-          await takeSnapshot(finalChatId, messages[messages.length - 1].id, workbenchStore.files.get(), chatSummary);
-          invalidateChatCache(finalChatId);
+          await takeSnapshot(syncedChatId, messages[messages.length - 1].id, workbenchStore.files.get(), chatSummary);
+          invalidateChatCache(syncedChatId);
 
           if (_urlId) {
             invalidateChatCache(_urlId);

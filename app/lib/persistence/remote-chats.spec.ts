@@ -1,55 +1,51 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { queueChatSave } from './remote-chats';
+import { saveChatNow } from './remote-chats';
 
-const chat = (id: string, text: string) => ({
+const chat = (id: string) => ({
   id,
   urlId: id,
   description: 'Build a page',
   timestamp: new Date().toISOString(),
-  messages: [{ id: `${id}-${text}`, role: 'user' as const, parts: [{ type: 'text' as const, text }] }],
+  messages: [{ id: `${id}-m1`, role: 'user' as const, parts: [{ type: 'text' as const, text: 'hi' }] }],
 });
 
-describe('chat saves reach the account without waiting', () => {
+describe('chat saves report what actually happened', () => {
   const fetchMock = vi.fn();
 
   beforeEach(() => {
-    vi.useFakeTimers();
-    fetchMock.mockReset().mockResolvedValue({ ok: true, status: 200 });
+    fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  it('posts immediately instead of leaving the write on a 1.2s timer', async () => {
-    await queueChatSave(chat('3', 'first'));
+  it('posts immediately and reports success', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
 
+    await expect(saveChatNow(chat('3'))).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/api/chats');
   });
 
-  it('collapses writes that overlap the one in flight, keeping the newest last', async () => {
-    const first = queueChatSave(chat('4', 'first'));
-    const second = queueChatSave(chat('4', 'second'));
+  it('reports an id owned by another account as a conflict', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 409 });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    await first;
-    await second;
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1][1].body)).toContain('second');
+    await expect(saveChatNow(chat('1'))).resolves.toBe('conflict');
   });
 
-  it('reports a rejected save instead of swallowing it', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('reports a server failure instead of swallowing it', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500 });
 
-    await queueChatSave(chat('5', 'rejected'));
+    await expect(saveChatNow(chat('4'))).resolves.toBe('failed');
+  });
 
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('HTTP 500'));
-    error.mockRestore();
+  it('reports a network failure', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    await expect(saveChatNow(chat('5'))).resolves.toBe('failed');
   });
 });
