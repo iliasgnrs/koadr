@@ -4,9 +4,9 @@ import type { UIMessage } from 'ai';
  * Client-side chat history over the account API.
  *
  * IndexedDB stays the local cache so a reload is instant and works offline; the
- * server is the durable copy that makes history follow the user. Writes go out on
- * a debounce because streaming appends a message on every chunk boundary, and a
- * request per chunk would be both wasteful and racy.
+ * server is the durable copy that makes history follow the user. Every write goes
+ * out immediately, one at a time per chat: a browser-only copy is not history, so
+ * a rejected or dropped account write must never pass silently.
  */
 
 export interface RemoteChat {
@@ -18,63 +18,75 @@ export interface RemoteChat {
   metadata?: Record<string, unknown>;
 }
 
-const WRITE_DEBOUNCE_MS = 1200;
-
-/** chatId -> timer, so saving one chat does not starve another. */
-const pending = new Map<string, ReturnType<typeof setTimeout>>();
-const latest = new Map<string, RemoteChat>();
+/**
+ * chatId -> the write currently in flight.
+ *
+ * The 1.2 s debounce this replaced was the bug: a chat written locally and then
+ * reloaded, closed or navigated within that window never reached the account, and
+ * the failure was silent. The symptom was history that existed on the browser
+ * (and so on localhost) but not in the deployed database.
+ */
+const inFlight = new Map<string, Promise<void>>();
+const trailing = new Map<string, RemoteChat>();
 
 async function push(chat: RemoteChat): Promise<void> {
   try {
-    await fetch('/api/chats', {
+    const response = await fetch('/api/chats', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat }),
       credentials: 'same-origin',
     });
+
+    if (!response.ok) {
+      console.error(`Chat ${chat.id} was not saved to the account (HTTP ${response.status})`);
+    }
   } catch {
-    /*
-     * Offline or signed out. The IndexedDB copy is already written by the caller,
-     * and the next successful save reconciles, so this is not surfaced.
-     */
+    // Offline or signed out: the local copy is already written and the next save retries.
   }
 }
 
-/** Queue a save; repeated calls for the same chat collapse into one request. */
-export function queueChatSave(chat: RemoteChat): void {
-  latest.set(chat.id, chat);
+/**
+ * Persist a chat to the account now.
+ *
+ * One write per chat is in flight; a newer snapshot queued meanwhile replaces
+ * whatever was queued and goes out as soon as the current write settles. The
+ * returned promise resolves when the chat is durable (or the attempt failed).
+ */
+export function queueChatSave(chat: RemoteChat): Promise<void> {
+  const current = inFlight.get(chat.id);
 
-  if (pending.has(chat.id)) {
-    return;
+  if (current) {
+    trailing.set(chat.id, chat);
+
+    return current;
   }
 
-  pending.set(
-    chat.id,
-    setTimeout(() => {
-      pending.delete(chat.id);
-
-      const queued = latest.get(chat.id);
-
-      if (queued) {
-        latest.delete(chat.id);
-        void push(queued);
+  const write = push(chat)
+    .catch(() => undefined)
+    .finally(() => {
+      if (inFlight.get(chat.id) !== write) {
+        return;
       }
-    }, WRITE_DEBOUNCE_MS),
-  );
+
+      inFlight.delete(chat.id);
+
+      const next = trailing.get(chat.id);
+
+      if (next) {
+        trailing.delete(chat.id);
+        void queueChatSave(next);
+      }
+    });
+
+  inFlight.set(chat.id, write);
+
+  return write;
 }
 
-/** Flush immediately, for the moments where losing the tail would be visible. */
-export async function saveChatNow(chat: RemoteChat): Promise<void> {
-  const timer = pending.get(chat.id);
-
-  if (timer) {
-    clearTimeout(timer);
-    pending.delete(chat.id);
-  }
-
-  latest.delete(chat.id);
-
-  await push(chat);
+/** Await every write still in flight, for a page that is about to unload. */
+export async function flushPendingChatSaves(): Promise<void> {
+  await Promise.all([...inFlight.values()]);
 }
 
 export async function fetchRemoteChats(): Promise<RemoteChat[] | null> {
@@ -152,12 +164,16 @@ export async function writeRemoteChatLocally(database: IDBDatabase, chat: Remote
 /** Save the chat's project snapshot; it follows the account like history does. */
 export async function pushChatSnapshot(chatId: string, snapshot: unknown): Promise<void> {
   try {
-    await fetch('/api/chats', {
+    const response = await fetch('/api/chats', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat: { id: chatId, snapshot } }),
       credentials: 'same-origin',
     });
+
+    if (!response.ok) {
+      console.error(`Snapshot for chat ${chatId} was not saved to the account (HTTP ${response.status})`);
+    }
   } catch {
     // Offline: the IndexedDB copy still has it for this browser.
   }

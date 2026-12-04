@@ -115,12 +115,17 @@ export const Menu = () => {
 
         const known = new Set(local.map((item) => item.id));
 
+        /*
+         * No urlId/description filter on the account copy: a chat the server has
+         * is real even when it was saved before an artifact set those. Filtering
+         * here made saved chats invisible in the sidebar, which read as "lost".
+         */
         const extra = remote
-          .filter((chat) => !known.has(chat.id) && chat.urlId && chat.description)
+          .filter((chat) => !known.has(chat.id))
           .map((chat) => ({
             id: chat.id,
-            urlId: chat.urlId,
-            description: chat.description,
+            urlId: chat.urlId ?? chat.id,
+            description: chat.description ?? 'Untitled chat',
             messages: chat.messages,
             timestamp: chat.timestamp,
             metadata: chat.metadata as never,

@@ -1190,6 +1190,14 @@ export const ChatImpl = memo(
     const handleProviderChange = (newProvider: ProviderInfo) => {
       setProvider(newProvider);
       Cookies.set('selectedProvider', newProvider.name, { expires: 30 });
+
+      /*
+       * The provider choice is account state, not a cookie. Without this a device
+       * that picked DeepSeek sent its next message on whatever the cookie held,
+       * while the account still said the old provider, so a request could land on
+       * a model the account never selected.
+       */
+      updateSelectedModel(newProvider.name, providers[newProvider.name]?.settings.selectedModel ?? model);
     };
 
     return (

@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { findChatSaveProblems } from '~/lib/.server/chat-guards';
 import {
   ChatOwnershipError,
   deleteChat,
@@ -90,6 +91,18 @@ export async function action({ context, request }: ActionFunctionArgs) {
        * it would mean one huge insert holding a connection.
        */
       return fail(`A chat may hold at most ${MAX_MESSAGES} messages`);
+    }
+
+    /*
+     * A save that would lose a field or a message is rejected, not trimmed: the
+     * account copy must match the browser, or history silently diverges.
+     */
+    const problems = findChatSaveProblems(chat as unknown as Record<string, unknown>);
+
+    if (problems.length > 0) {
+      console.error(`Chat ${chat.id} rejected: ${problems.map((p) => `${p.field} (${p.reason})`).join(', ')}`);
+
+      return fail(`Chat has unstorable fields: ${problems.map((p) => p.field).join(', ')}`, 422);
     }
 
     const { snapshot, ...rest } = chat as StoredChat & { snapshot?: unknown };

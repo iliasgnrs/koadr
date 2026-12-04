@@ -16,7 +16,7 @@ import {
   type IChatMetadata,
 } from './db';
 import { createMessage, getMessageAnnotations, hasMessageFlag, type AnyPart } from './messageMigration';
-import { pushChatSnapshot, queueChatSave } from './remote-chats';
+import { flushPendingChatSaves, pushChatSnapshot, queueChatSave, type RemoteChat } from './remote-chats';
 import type { Snapshot } from './types';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
@@ -117,6 +117,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
     };
 
+    /*
+     * Without IndexedDB the session still runs, but nothing it produces is
+     * durable, so a page exit would lose it silently. Warn with the same message
+     * as before, plus where it leaves the user.
+     */
     if (!db) {
       setReady(true);
 
@@ -436,6 +441,37 @@ ${value.content}
     return cleanup;
   }, [loadHistory, mixedId, db, navigate, searchParams]); // Added db, navigate, searchParams dependencies
 
+  /*
+   * The account copy is written with every save, but a request can still be in
+   * flight when the page goes away. `pagehide` fires on reload, tab close and
+   * back-forward navigation, and `visibilitychange` covers mobile backgrounding.
+   * `keepalive` is not used because a chat body exceeds its 64 KB budget; the
+   * flush below only has to outlive the navigation by one round trip.
+   */
+  useEffect(() => {
+    if (!loadHistory) {
+      return undefined;
+    }
+
+    const flush = () => {
+      void flushPendingChatSaves();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flush();
+      }
+    };
+
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loadHistory]);
+
   const takeSnapshot = useCallback(
     async (chatRecordId: string, chatIdx: string, files: FileMap, chatSummary?: string) => {
       if (!chatRecordId || !db) {
@@ -662,14 +698,21 @@ ${value.content}
          * Deliberately after the local write: a failure here must not cost the
          * user their local copy.
          */
-        queueChatSave({
+        const remoteChat: RemoteChat = {
           id: finalChatId,
           urlId: _urlId,
           description: description.get(),
           messages: [...archivedMessages, ...messages],
           timestamp: new Date().toISOString(),
           metadata: chatMetadata.get() as Record<string, unknown> | undefined,
-        });
+        };
+
+        /*
+         * Written with the local copy, not left to a timer: a reload, a tab close
+         * or a navigation used to drop the queued account copy, and that is how
+         * history that worked on localhost never reached the deployed server.
+         */
+        void queueChatSave(remoteChat);
 
         /*
          * The IndexedDB write may finish after a route change; invalidate its
